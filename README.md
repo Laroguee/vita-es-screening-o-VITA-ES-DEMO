@@ -84,24 +84,37 @@ Donde:
 ## 📁 Arquitectura del Repositorio
 
 ```text
-vita-es-demo/
-├── data/
-│   ├── breast_tissue.csv      # Dataset clínico procesado (106 pacientes, 6 clases)
-│   └── BreastTissue.xls       # Dataset original de validación (Jossinet / Marques de Sá)
+VITA-ES-DEMO/
+├── Data/
+│   ├── breast_tissue.csv          # Cohorte EIS real (Jossinet / UCI, N=106, 6 clases)
+│   ├── dataR2.csv                 # Cohorte metabólica real (Coimbra BCCD, N=116)
+│   └── wdbc.data                  # Cohorte citológica FNA real (Wisconsin WDBC, N=569)
 ├── models/
-│   ├── model.pkl              # Clasificador entrenado de ensamble Random Forest
-│   ├── scaler.pkl             # Escalador de características (StandardScaler)
-│   └── metadata.json          # Métricas de validación, importancia de variables y specs ModelArts
+│   ├── model_xgb.pkl              # Campeón en sensibilidad oncológica (XGBoost)
+│   ├── model_rf.pkl / model_svm.pkl / model_cnn1d.keras
+│   ├── model_coimbra.pkl / model_wdbc.pkl
+│   ├── vitanet_int8_weights.npz   # Pesos cuantizados INT8 (compresión 4.0x)
+│   ├── onnx/                      # Artefactos ONNX Opset 14 para MindSpore Lite Edge
+│   └── models_comparison.json     # Métricas reproducibles 5-Fold CV + curvas ROC + TreeSHAP
+├── modelarts_deploy/
+│   ├── customize_service.py       # Microservicio REST oficial para Huawei Cloud ModelArts
+│   ├── config.json                # Especificación OpenAPI /v1/infers/vita-es-triage
+│   ├── mindspore_vitanet.py       # Definición nativa MindSporeVitaNet1D (mindspore.nn.Cell)
+│   └── test_modelarts_local.py    # Prueba local de contrato HTTP ModelArts
 ├── src/
-│   ├── __init__.py            # Inicialización del paquete
-│   ├── data_loader.py         # Ingesta de datos, mapeo clínico y generador de barridos sintéticos
-│   ├── feature_extraction.py  # Cálculo de las 9 características EIS y ajuste de Cole-Cole
-│   ├── train.py               # Pipeline de entrenamiento, validación cruzada y serialización
-│   └── inference.py           # Motor de inferencia clínica y simulación de Huawei Cloud
-├── app.py                     # Aplicación web interactiva en Streamlit (UI Clínica Premium)
-├── requirements.txt           # Dependencias de producción
-├── Dockerfile                 # Contenedor optimizado para Huawei Cloud ECS / CCE
-└── README.md                  # Documentación técnica completa
+│   ├── data_loader.py             # Carga de datasets reales y ecuación Cole-Cole
+│   ├── feature_extraction.py      # Extracción de 9 parámetros EIS e Interlock SQI (Taubin)
+│   ├── models_zoo.py              # Entrenamiento 5-Fold CV, curvas ROC, TreeSHAP e INT8
+│   ├── inference.py               # Motor multimodal bayesiano (N=791), TreeSHAP y Grafo SRS
+│   ├── uncertainty.py             # Clinical Uncertainty Index (CUI) calibrado por SNR
+│   ├── sonda_emulator.py          # Gemelo Digital HIL (AD5933/AD5940 + tramas BLE 5.0)
+│   └── cloud_services.py          # Conectores duales Huawei Cloud (IoTDA, ModelArts, RDS, DCS)
+├── app.py                         # Estación Clínica Interactiva en Streamlit (4 pestañas)
+├── Dockerfile                     # Contenedor endurecido (UID 1001) para Huawei Cloud ECS
+├── docker-compose.yml             # Orquestación local/ECS (App + PostgreSQL + Redis)
+├── deploy_huawei_cloud.sh         # Aprovisionamiento automatizado vía Huawei Cloud KooCLI
+├── LICENSE                        # Licencia Open-Source MIT
+└── README.md                      # Documentación técnica oficial
 ```
 
 ---
@@ -166,15 +179,15 @@ pip install -r requirements.txt
 ```bash
 python src/models_zoo.py
 ```
-*Resultados verificables de Validación Cruzada Estratificada ($k=5$, $N=106$ casos reales de Jossinet):*
+*Resultados verificables de Validación Cruzada Estratificada ($k=5$, $N=106$ casos reales de Jossinet — sincronizados con [`models/models_comparison.json`](models/models_comparison.json)):*
 
-| Modelo del Model Zoo | Exactitud Histológica (6 Clases) | Exactitud Triaje BI-RADS (3 Niveles) | Sensibilidad Carcinoma (`car`) | Especificidad Carcinoma (`car`) | ROC-AUC Carcinoma | Latencia Media |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **XGBoost (Campeón)** | **71.70%** | **83.96%** | **90.48%** | **96.47%** | **0.9591** | **0.21 ms** |
-| **Ensamble Multimodelo** | 70.75% | 82.08% | **90.48%** | 95.29% | **0.9731** | 5.75 ms |
-| **1D CNN (VITA-Net)** | 68.87% | 78.30% | 80.95% | 95.29% | **0.9630** | 44.50 ms |
-| **Balanced Random Forest** | 67.92% | 80.19% | 85.71% | 94.12% | **0.9737** | 5.20 ms |
-| **SVM (Kernel RBF)** | 60.38% | 73.58% | 85.71% | 95.29% | **0.9754** | 0.31 ms |
+| Modelo del Model Zoo | Exactitud Histológica (6 Clases) | Exactitud Triaje BI-RADS (3 Niveles) | Sensibilidad Carcinoma (`car`) | Especificidad Carcinoma (`car`) | ROC-AUC Carcinoma | ROC-AUC Macro (OvR) | Latencia Media |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **XGBoost (Campeón)** | **71.70%** | **83.96%** | **90.48%** | **96.47%** | **0.9591** | 0.9126 | **0.07 ms** |
+| **Ensamble Multimodelo** | 70.75% | 82.08% | **90.48%** | 95.29% | **0.9731** | **0.9236** | 0.77 ms |
+| **1D CNN (VITA-Net)** | 68.87% | 78.30% | 80.95% | 95.29% | **0.9630** | 0.9044 | 12.05 ms |
+| **Balanced Random Forest** | 67.92% | 80.19% | 85.71% | 94.12% | **0.9737** | 0.9188 | 0.66 ms |
+| **SVM (Kernel RBF)** | 60.38% | 73.58% | 85.71% | 95.29% | **0.9754** | 0.8824 | **0.04 ms** |
 
 *Modelos Auxiliares de Fusión Multimodal ($k=5$ Stratified CV) y Explicabilidad:*
 * **Coimbra BCCD (`dataR2.csv`, $N=116$):** Exactitud CV = **72.41%** | Sensibilidad = **75.00%**
@@ -210,17 +223,24 @@ curl http://localhost:8501/_stcore/health
 
 ---
 
-## ☁️ Integración con los Servicios de Huawei Cloud
+## ☁️ Integración con Huawei Cloud: Estado Actual vs. Escalado Regional
 
-1. **Huawei Cloud ModelArts:**
-   * Hospeda el pipeline de reentrenamiento continuo de los modelos de bioimpedancia sobre clusters de aceleración **Ascend 910B**.
-   * Expone un endpoint REST de ultra-baja latencia (`/v1/infers/vita-es-triage`) probado en la pestaña 4 con tiempos de respuesta menores a 45 ms.
-2. **Huawei Cloud ECS (Elastic Cloud Server):**
-   * Servidor virtual con sistema operativo **EulerOS** que ejecuta el API Gateway y la aplicación de triaje en Streamlit con auto-escalado horizontal.
-3. **Huawei Cloud RDS (PostgreSQL):**
-   * Base de datos relacional con cifrado en reposo mediante **Huawei Cloud KMS (Key Management Service)** para expedientes clínicos de pacientes, resultados de triaje y firma digital de los médicos tratantes.
-4. **Huawei Cloud DCS (Distributed Cache Service - Redis):**
-   * Memoria distribuida de alto rendimiento utilizada como búfer intermedio para ingestar flujos continuos de datos espectrales provenientes de múltiples sondas de prueba simultáneamente con latencia < 1 ms.
+Siguiendo las guías oficiales del *11th Huawei ICT Competition (Q7/Q8/Q12)*, se establece una separación explícita entre lo que **ya opera hoy en el prototipo funcional** y lo que se **aprovisionará en nube gestionada al recibir los vouchers de la Etapa Regional**:
+
+### ✅ Implementado en el Prototipo Actual (Etapa Preliminar / Nacional)
+1. **Conector Dual Huawei Cloud (`src/cloud_services.py`):**
+   * **Huawei Cloud RDS (PostgreSQL) — Modo Dual:** Ejecuta transacciones SQL ACID reales con auditoría criptográfica `SHA-256` sobre SQLite local (`Data/vita_es_rds.db`) o PostgreSQL en Docker (`docker-compose.yml`), listo para cambiar a **Huawei Cloud RDS for PostgreSQL 15** mediante `HUAWEI_RDS_HOST`.
+   * **Huawei Cloud DCS (Redis) — Modo Dual:** Almacenamiento llave-valor de sesiones con `TTL 3600s` y latencia real medida (`1.47 ms`), compatible con **Huawei Cloud DCS for Redis** vía `HUAWEI_DCS_HOST`.
+   * **Huawei Cloud ModelArts (Servicio Empaquetado):** Microservicio REST completo en `modelarts_deploy/customize_service.py` y `config.json` (`/v1/infers/vita-es-triage`), verificado localmente (`python modelarts_deploy/test_modelarts_local.py`).
+   * **Huawei Cloud IoTDA & Cloud Eye / LTS:** Publicación en vivo de tramas firmadas (`$oc/devices/VITA-PRB-0428/sys/properties/report`) y stream auditable en `Data/cloud_eye_lts_logs.json`.
+2. **Edge AI (MindSpore Lite / ONNX INT8):** Exportación `ONNX Opset 14` (`models/onnx/`) y cuantización estática `INT8` (`models/vitanet_int8_weights.npz`, reducción `4.0x`).
+3. **Automatización DevOps (`Dockerfile`, `docker-compose.yml`, `deploy_huawei_cloud.sh`):** Scripts listos para despliegue en **Huawei Cloud ECS** mediante **Huawei KooCLI (`hcloud`)**.
+
+### 🚀 Planificado para Escalado Cloud (Etapa Regional con Voucher Huawei Cloud)
+1. **Huawei Cloud ECS (EulerOS / Ubuntu `c7.large.2`):** Levantamiento en instancia pública con IP Elástica y puerto `8501` ejecutando `bash deploy_huawei_cloud.sh`.
+2. **Huawei Cloud ModelArts Online Service (Ascend NPU):** Publicación del paquete `modelarts_deploy/` como endpoint HTTPS público con auto-escalado.
+3. **Huawei Cloud RDS for PostgreSQL 15 + KMS & DCS for Redis gestionados:** Activación directa vía variables de entorno sin cambiar código de aplicación.
+4. **Validación Clínica Multicéntrica:** Incorporación del hardware PCB final `AD5940/ESP32-S3` y evaluación regulatoria ante la **SRS El Salvador (`RTS 11.03.04:23`)**.
 
 ---
 
@@ -234,8 +254,11 @@ curl http://localhost:8501/_stcore/health
 ---
 
 ## 👩‍💻 Equipo de Desarrollo VITA-ES
-* **Estudiantes:** Alejandro Ramos & Marjorie Cabrera (Ingeniería Biomédica / Experiencia en Regulación Sanitaria SRS El Salvador)
-* **Instructor Académico:** Prof. Rodrigo Pinto
+* **Universidad:** Universidad Don Bosco (El Salvador)
+* **Estudiantes:**
+  * **Luis Alejandro Ramos Ordoñez** *(Team Leader — Arquitectura Cloud IA, Model Zoo & Cuantización Edge)*
+  * **Marjorie Nicole Cabrera Rauda** *(Ingeniería Biomédica, Biofísica Cole-Cole & Regulación Sanitaria SRS)*
+  * **Gabriel Enrique Pérez Romero** *(Sistemas Ciberfísicos, Telemetría Huawei IoTDA & Estación Clínica)*
+* **Instructor Académico:** Prof. **Rodrigo Eduardo Pinto Santos**
 * **Competencia:** 11th Huawei ICT Competition 2026-2027
-* **Track:** Innovation Competition
-* **Tópico:** Topic 1: Creating Innovative AI Applications Powered by Huawei Cloud
+* **Track:** Innovation Competition — *Topic 1: Creating Innovative AI Applications Powered by Huawei Cloud*

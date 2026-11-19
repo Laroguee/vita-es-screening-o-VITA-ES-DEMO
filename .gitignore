@@ -34,6 +34,8 @@ desktop.ini
 *.docx
 ~$*.docx
 Cat*logo*.md
+lineamientos_oficiales_*.md
+docs_entrega/
 GUION_VIDEO_DEMO.md
 ESTRUCTURA_DIAPOSITIVAS_PPT.md
 reporte_vita_es.tex

@@ -3,7 +3,7 @@
   "version": "2.5.0",
   "framework": "scikit-learn / XGBoost / Keras / ONNX / Huawei ModelArts compatible",
   "algorithm": "Multi-Model Zoo (Champion: XGBoost / Baseline: Balanced Random Forest)",
-  "training_timestamp": "2026-11-10T01:00:57.994807+00:00",
+  "training_timestamp": "2026-11-19T20:43:06.083850+00:00",
   "num_samples": 106,
   "features": [
     "I0",
@@ -50,8 +50,8 @@
       "clinical_action": "Evaluación por Ultrasonido mamario complementario y seguimiento clínico en 3 a 6 meses.",
       "cole_params": {
         "R0": 245.0,
-        "Rinf": 140.0,
-        "tau": 6e-07,
+        "Rinf": 152.0,
+        "tau": 4.2e-07,
         "alpha": 0.62
       }
     },
@@ -64,10 +64,10 @@
       "birads_category": "BI-RADS 3 (Probablemente Benigno)",
       "clinical_action": "Monitoreo clínico semestral y control ecográfico; correlación con ciclo hormonal.",
       "cole_params": {
-        "R0": 285.0,
-        "Rinf": 160.0,
-        "tau": 5.5e-07,
-        "alpha": 0.72
+        "R0": 290.0,
+        "Rinf": 151.0,
+        "tau": 2.5e-06,
+        "alpha": 0.75
       }
     },
     "gla": {
