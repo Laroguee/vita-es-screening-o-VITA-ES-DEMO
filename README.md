@@ -11,11 +11,11 @@
 
 ## 📑 Resumen Ejecutivo
 
-**VITA-ES** es un ecosistema médico integral de triaje oportuno para la detección temprana de cáncer de mama mediante **Espectroscopía de Bioimpedancia Eléctrica (EIS)** y una arquitectura de Inteligencia Artificial **Edge-to-Cloud** potenciada por la suite de servicios de **Huawei Cloud** (**ModelArts, ECS, RDS y DCS**).
+**VITA-ES** es una plataforma de **Software como Dispositivo Médico (SaMD Clase IIa) y Gemelo Digital Bioeléctrico agnóstica al hardware** para el triaje oportuno de cáncer de mama mediante **Espectroscopía de Bioimpedancia Eléctrica (EIS)** e Inteligencia Artificial Multimodal diseñada para **Huawei Cloud** (**ModelArts, ECS, RDS, DCS e IoTDA**).
 
 El cáncer de mama es la neoplasia maligna más frecuente y la principal causa de mortalidad por cáncer en mujeres a nivel mundial. En América Latina y zonas rurales o periurbanas, más del 65% de los diagnósticos se realizan en etapas tardías (Estadios III y IV) debido a la escasez de mastógrafos digitales, barreras geográficas y listas de espera de meses para biopsias.
 
-**VITA-ES** resuelve este cuello de botella con una sonda portátil no invasiva, libre de radiación ionizante y de bajo costo que realiza barridos multifrecuencia (15.625 kHz - 1.000 MHz) en segundos. Los datos son procesados mediante el modelo electrofisiológico de **Cole-Cole**, clasificados por un ensamble de Machine Learning calibrado para alta sensibilidad oncológica y sincronizados con Huawei Cloud para seguimiento epidemiológico y validación médica.
+Dado que el diseño, fabricación y certificación eléctrica (`IEC 60601-1`) de la sonda física exceden el plazo de la competencia, **VITA-ES** se presenta hoy como un **Gemelo Digital Bioeléctrico + motor de IA clínica entrenado con 791 casos reales** (y compatible con archivos CSV de espectrómetros EIS comerciales), validando el modelado de **Cole-Cole**, el interlock de calidad **SQI**, la explicabilidad **TreeSHAP** y la arquitectura **Huawei Cloud** para quedar listo *plug-and-play* cuando el dispositivo físico de adquisición esté fabricado post-competencia.
 
 ---
 
@@ -236,11 +236,14 @@ Siguiendo las guías oficiales del *11th Huawei ICT Competition (Q7/Q8/Q12)*, se
 2. **Edge AI (MindSpore Lite / ONNX INT8):** Exportación `ONNX Opset 14` (`models/onnx/`) y cuantización estática `INT8` (`models/vitanet_int8_weights.npz`, reducción `4.0x`).
 3. **Automatización DevOps (`Dockerfile`, `docker-compose.yml`, `deploy_huawei_cloud.sh`):** Scripts listos para despliegue en **Huawei Cloud ECS** mediante **Huawei KooCLI (`hcloud`)**.
 
-### 🚀 Planificado para Escalado Cloud (Etapa Regional con Voucher Huawei Cloud)
-1. **Huawei Cloud ECS (EulerOS / Ubuntu `c7.large.2`):** Levantamiento en instancia pública con IP Elástica y puerto `8501` ejecutando `bash deploy_huawei_cloud.sh`.
+### 🚀 Planificado para Escalado Cloud (Etapa Regional con Voucher Huawei Cloud — 100% Software/Cloud)
+1. **Huawei Cloud ECS (EulerOS / Ubuntu `c7.large.2`):** Levantamiento en instancia pública con IP Elástica y puerto `8501` ejecutando `bash deploy_huawei_cloud.sh`, alimentado por el Gemelo Digital y barridos EIS reales en CSV.
 2. **Huawei Cloud ModelArts Online Service (Ascend NPU):** Publicación del paquete `modelarts_deploy/` como endpoint HTTPS público con auto-escalado.
-3. **Huawei Cloud RDS for PostgreSQL 15 + KMS & DCS for Redis gestionados:** Activación directa vía variables de entorno sin cambiar código de aplicación.
-4. **Validación Clínica Multicéntrica:** Incorporación del hardware PCB final `AD5940/ESP32-S3` y evaluación regulatoria ante la **SRS El Salvador (`RTS 11.03.04:23`)**.
+3. **Huawei Cloud RDS for PostgreSQL 15 + KMS, DCS for Redis e IoTDA gestionados:** Activación directa vía variables de entorno sin cambiar código de aplicación.
+
+### 🛠️ Hoja de Ruta Post-Competencia (Fuera del Calendario del Concurso)
+1. **Integración Física *Plug-and-Play*:** Fabricación y certificación eléctrica (`IEC 60601-1`) del PCB de la sonda portátil (`AD5940/ESP32-S3`), acoplándose directamente al contrato MQTT/BLE de **Huawei Cloud IoTDA** ya entrenado y validado.
+2. **Validación Clínica Multicéntrica:** Estudios prospectivos y registro sanitario ante la **SRS El Salvador (`RTS 11.03.04:23`)**.
 
 ---
 
