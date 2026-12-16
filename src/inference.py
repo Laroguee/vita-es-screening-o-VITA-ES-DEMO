@@ -301,40 +301,61 @@ class EISInferenceEngine:
         patient_age: int = 45,
         dense_breast: bool = False,
         requires_second_opinion: bool = False,
-        multimodal_escalated: bool = False
+        multimodal_escalated: bool = False,
+        clinical_indication: str = "Tamizaje Asintomático — Riesgo Estándar",
+        breast_density: str = "B",
+        birads_subcategory: str = ""
     ) -> Dict[str, Any]:
         """
         Grafo determinista de protocolos clínicos y regulatorios (inspirado en KG-RAG sin alucinaciones):
-        Enlaza el resultado de triaje con MINSAL El Salvador, SRS (RTS 11.03.04:23) y ACR BI-RADS 5ª Ed.
+        Enlaza el resultado de triaje con MINSAL El Salvador, SRS (RTS 11.03.04:23) y ACR BI-RADS® v2025.
         """
+        density_code = str(breast_density).strip()[:1].upper()
+        if density_code not in ("A", "B", "C", "D"):
+            density_code = "C" if dense_breast else "B"
+        density_map = {
+            "A": "Categoría A — Casi completamente grasa (OR cáncer ref. 0.6)",
+            "B": "Categoría B — Densidad fibroglandular dispersa (OR cáncer ref. 1.0)",
+            "C": "Categoría C — Heterogéneamente densa (OR 1.4; posible enmascaramiento mamográfico)",
+            "D": "Categoría D — Extremadamente densa (OR 1.6; reduce sensibilidad mamográfica — ensayo DMIST)"
+        }
+        is_dense = dense_breast or (density_code in ("C", "D"))
+
         imaging_modality = (
-            "Ultrasonografía Mamaria Bilateral de Alta Resolución (1ª línea por edad < 35 años o mama densa Tipo C/D)"
-            if (patient_age < 35 or dense_breast)
+            f"Ultrasonografía Mamaria Bilateral de Alta Resolución (1ª línea por edad < 35 años o mama densa Tipo {density_code})"
+            if (patient_age < 35 or is_dense)
             else "Mamografía Diagnóstica Digital Bilateral + Ultrasonido Complementario"
         )
 
         if triage_code == 2:
+            sub_lbl = f"BI-RADS {birads_subcategory}" if birads_subcategory else "BI-RADS 4/5"
             level_referral = "Hospital Nacional de 3er Nivel / Unidad de Oncología Mamaria"
             sla_window = "< 7 días hábiles (Ruta Prioritaria Oncológica)"
-            minsal_rule = "Lineamiento MINSAL Cap. IV-B: Sospecha de neoplasia maligna (BI-RADS 4/5) -> Biopsia con Aguja Gruesa (TRU-CUT)."
+            minsal_rule = f"Lineamiento MINSAL Cap. IV-B + ACR v2025: Sospecha de malignidad ({sub_lbl}) -> Biopsia con Aguja Gruesa (TRU-CUT)."
+        elif triage_code == -1:
+            level_referral = "Unidad de Diagnóstico por Imagen (Evaluación Adicional)"
+            sla_window = "< 15 días hábiles (Recall Diagnóstico)"
+            minsal_rule = "ACR BI-RADS® v2025 Categoría 0 (Equiv. Incompleto): Incertidumbre crítica (CUI > 55%) -> Requiere ultrasonido/mamografía confirmatoria."
         elif triage_code == 1:
             level_referral = "Unidad Comunitaria de Salud Familiar Especializada (UCSFE)"
-            sla_window = "15 a 30 días para estudio de imagen; control semestral (6 meses)"
-            minsal_rule = "Lineamiento MINSAL Cap. III-C: Hallazgo probablemente benigno (BI-RADS 3) -> Correlación ecográfica y vigilancia."
+            sla_window = "15 a 30 días para estudio de imagen; control semestral (0–6 meses)"
+            minsal_rule = "Lineamiento MINSAL Cap. III-C + ACR v2025: Hallazgo probablemente benigno (BI-RADS 3, >0%–≤2%) -> Correlación ecográfica y vigilancia."
         else:
             level_referral = "Unidad Comunitaria de Salud Familiar Básica (UCSF)"
             sla_window = "Control preventivo anual (12 meses)"
-            minsal_rule = "Lineamiento MINSAL Cap. II-A: Tamizaje negativo / tejido fisiológico (BI-RADS 1/2) -> Continuar tamizaje periódico."
+            minsal_rule = "Lineamiento MINSAL Cap. II-A + ACR v2025: Tamizaje negativo / tejido fisiológico (BI-RADS 1/2) -> Continuar tamizaje periódico."
 
         return {
             "srs_classification": "SaMD Clase IIa (Riesgo Moderado-Alto) — RTS 11.03.04:23 (SRS El Salvador)",
             "electrical_safety_standard": "IEC 60601-1 Parte BF (< 100 µA AC inyección sub-sensorial, 0% radiación ionizante)",
-            "acr_birads_concordance": "ACR BI-RADS Atlas 5th Edition — Correlación Dieléctrica-Morfológica",
+            "acr_birads_concordance": "ACR BI-RADS® v2025 Manual — Equivalente Pre-Imagen de Triaje Bioeléctrico (No Radiológico)",
+            "structured_indication": clinical_indication,
+            "breast_density_category": density_map.get(density_code, density_map["B"]),
             "minsal_protocol": minsal_rule,
             "recommended_imaging": imaging_modality,
             "target_healthcare_facility": level_referral,
             "sla_response_time": sla_window,
-            "safety_escalation_active": bool(requires_second_opinion or multimodal_escalated)
+            "safety_escalation_active": bool(requires_second_opinion or multimodal_escalated or triage_code == -1)
         }
 
     def predict(
@@ -346,7 +367,9 @@ class EISInferenceEngine:
         wdbc_features: Optional[Union[List[float], np.ndarray]] = None,
         patient_age: int = 45,
         dense_breast: bool = False,
-        snr_db: Optional[float] = None
+        snr_db: Optional[float] = None,
+        clinical_indication: str = "Tamizaje Asintomático — Riesgo Estándar",
+        breast_density: str = "B"
     ) -> Dict[str, Any]:
         """
         Ejecuta la inferencia diagnóstica completa con medición de latencia real:
@@ -499,14 +522,38 @@ class EISInferenceEngine:
                 f"(Coimbra={metabolic_risk_prob*100:.1f}%, WDBC={morphological_risk_prob*100:.1f}%)"
             )
 
-        # 8. Reglas de Triaje Clínico Oncológico VITA-ES
-        if fused_malignancy_risk >= 0.32 or pred_class == "car" or multimodal_escalated:
+        # 8. Reglas de Triaje Clínico Oncológico VITA-ES (Mapeo Pre-Imagen ACR BI-RADS® v2025)
+        density_code = str(breast_density).strip()[:1].upper()
+        if density_code not in ("A", "B", "C", "D"):
+            density_code = "C" if dense_breast else "B"
+        effective_dense_breast = bool(dense_breast or density_code in ("C", "D"))
+
+        indication_lower = str(clinical_indication).lower()
+        has_current_cancer_indication = ("cáncer" in indication_lower or "cancer" in indication_lower)
+
+        is_high_risk = (fused_malignancy_risk >= 0.32 or pred_class == "car" or multimodal_escalated)
+        is_moderate_risk = (benign_prob >= 0.38 or pred_class in ["fad", "mas"] or metabolic_risk_prob >= 0.65)
+
+        if is_high_risk:
             triage_risk = "ALTO RIESGO"
             triage_code = 2
             triage_color = "#EF4444"
             triage_icon = "[ALTO RIESGO]"
             triage_badge = "ALTO RIESGO ONCOLÓGICO"
-            birads = "BI-RADS 4/5 (Sospechoso de Malignidad)"
+            risk_for_birads = max(fused_malignancy_risk, car_post_prob)
+            if risk_for_birads >= 0.95:
+                birads_subcategory = "5"
+                birads = "BI-RADS 5 (Equiv. Altamente Sugestivo de Malignidad, ≥95%)"
+            elif risk_for_birads >= 0.50:
+                birads_subcategory = "4C"
+                birads = "BI-RADS 4C (Equiv. Alta Sospecha de Malignidad, >50%–<95%)"
+            elif risk_for_birads >= 0.35:
+                birads_subcategory = "4B"
+                birads = "BI-RADS 4B (Equiv. Sospecha Intermedia, >10%–≤50%)"
+            else:
+                birads_subcategory = "4A"
+                birads = "BI-RADS 4A (Equiv. Baja Sospecha — Diagnóstico Tisular, >2%–≤10%)"
+
             clinical_action = (
                 "Derivación prioritaria a Biopsia con Aguja Gruesa (BAG) guiada por "
                 "imagen y Mamografía diagnóstica urgente (Plazo máximo: 7 días hábiles)."
@@ -518,37 +565,61 @@ class EISInferenceEngine:
                     "Derivación prioritaria a Biopsia TRU-CUT e histopatología confirmatoria (< 7 días)."
                 )
             final_risk_score = max(fused_malignancy_risk, 0.70)
-        elif benign_prob >= 0.38 or pred_class in ["fad", "mas"] or metabolic_risk_prob >= 0.65:
-            triage_risk = "RIESGO MODERADO"
-            triage_code = 1
-            triage_color = "#F59E0B"
-            triage_icon = "[RIESGO MODERADO]"
-            triage_badge = "RIESGO MODERADO - VIGILANCIA ACTIVA"
-            birads = "BI-RADS 3 (Probablemente Benigno / Vigilancia)"
+        elif uncertainty["requires_second_opinion"]:
+            # Regla ACR BI-RADS v2025 Cat. 0: incertidumbre crítica impide emitir descarte o vigilancia sin imagen adicional
+            triage_risk = "NO CONCLUYENTE (RECALL)"
+            triage_code = -1
+            triage_color = "#7C3AED"
+            triage_icon = "[BI-RADS 0]"
+            triage_badge = "NO CONCLUYENTE - EVALUACIÓN ADICIONAL"
+            birads_subcategory = "0"
+            birads = "BI-RADS 0 (Equiv. Incompleto — Evaluación Adicional Requerida)"
             clinical_action = (
-                "Seguimiento ecográfico complementario a corto plazo (3 a 6 meses) "
-                "y control endocrino-metabólico para monitorizar estabilidad tisular."
+                "ALERTA BI-RADS 0 (Incertidumbre CUI > 55%): La firma bioeléctrica presenta ambigüedad limítrofe "
+                "o ruido espectral. Se requiere evaluación adicional por ecografía/mamografía antes de emitir alta."
             )
-            final_risk_score = max(0.40 + (benign_prob * 0.25), fused_malignancy_risk)
+            final_risk_score = max(0.35, fused_malignancy_risk)
+        elif is_moderate_risk:
+            if has_current_cancer_indication:
+                # Regla explícita ACR BI-RADS v2025 (p. 154): no asignar Categoría 3 con cáncer actual diagnosticado
+                triage_risk = "ALTO RIESGO (REGLA ONCOLÓGICA v2025)"
+                triage_code = 2
+                triage_color = "#EF4444"
+                triage_icon = "[BI-RADS 4A]"
+                triage_badge = "ESCALADO POR ANTECEDENTE ONCOLÓGICO ACTIVO"
+                birads_subcategory = "4A"
+                birads = "BI-RADS 4A (Equiv. Evaluación Tisular — Prohibido BI-RADS 3 en Cáncer Actual)"
+                clinical_action = (
+                    "[REGLA ACR BI-RADS® v2025] Ante indicación de cáncer de mama actual en curso, el manual "
+                    "prohíbe asignar Categoría 3; se escala a evaluación por imagen y biopsia confirmatoria (< 7 días)."
+                )
+                final_risk_score = max(0.50, fused_malignancy_risk)
+            else:
+                triage_risk = "RIESGO MODERADO"
+                triage_code = 1
+                triage_color = "#F59E0B"
+                triage_icon = "[RIESGO MODERADO]"
+                triage_badge = "RIESGO MODERADO - VIGILANCIA ACTIVA"
+                birads_subcategory = "3"
+                birads = "BI-RADS 3 (Equiv. Probablemente Benigno — Vigilancia 0–6m, >0%–≤2%)"
+                clinical_action = (
+                    "Seguimiento ecográfico complementario a corto plazo (0 a 6 meses) "
+                    "y control endocrino-metabólico para monitorizar estabilidad tisular."
+                )
+                final_risk_score = max(0.40 + (benign_prob * 0.25), fused_malignancy_risk)
         else:
             triage_risk = "BAJO RIESGO"
             triage_code = 0
             triage_color = "#10B981"
             triage_icon = "[BAJO RIESGO]"
             triage_badge = "BAJO RIESGO - TEJIDO FISIOLÓGICO"
-            birads = "BI-RADS 1/2 (Normal / Hallazgo Benigno)"
+            birads_subcategory = "1/2"
+            birads = "BI-RADS 1/2 (Equiv. Negativo / Hallazgo Benigno — Tamizaje Anual)"
             clinical_action = (
                 "Continuar con protocolo habitual de tamizaje preventivo anual "
                 "según las guías clínicas para el grupo etario."
             )
             final_risk_score = max(0.05, fused_malignancy_risk)
-
-        if uncertainty["requires_second_opinion"] and triage_code < 2:
-            clinical_action = (
-                "ALERTA: DICTAMEN NO CONCLUYENTE (Incertidumbre elevada): La respuesta "
-                "espectroscópica muestra atipicidad tisular limítrofe. Se requiere "
-                "ecografía mamaria confirmatoria antes de emitir alta diagnóstica."
-            )
 
         t1 = time.perf_counter()
         total_pipeline_latency_ms = (t1 - t0) * 1000.0
@@ -568,9 +639,12 @@ class EISInferenceEngine:
         reg_kg = self.get_regulatory_knowledge_graph(
             triage_code=triage_code,
             patient_age=patient_age,
-            dense_breast=dense_breast,
+            dense_breast=effective_dense_breast,
             requires_second_opinion=uncertainty["requires_second_opinion"],
-            multimodal_escalated=multimodal_escalated
+            multimodal_escalated=multimodal_escalated,
+            clinical_indication=clinical_indication,
+            breast_density=density_code,
+            birads_subcategory=birads_subcategory
         )
 
         return {
@@ -587,6 +661,9 @@ class EISInferenceEngine:
             "triage_icon": triage_icon,
             "triage_badge": triage_badge,
             "birads_category": birads,
+            "birads_subcategory": birads_subcategory,
+            "clinical_indication": clinical_indication,
+            "breast_density": density_code,
             "clinical_action": clinical_action,
             "risk_score": round(float(final_risk_score), 3),
             "model_used": model_name,

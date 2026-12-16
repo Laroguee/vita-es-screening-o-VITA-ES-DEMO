@@ -60,7 +60,7 @@ class HuaweiRDSManager:
         return conn
 
     def _init_schema(self):
-        """Inicializa la tabla relacional de registros clínicos si no existe."""
+        """Inicializa la tabla relacional de registros clínicos y migra columnas BI-RADS v2025 AOM."""
         ddl_sqlite = """
         CREATE TABLE IF NOT EXISTS clinical_triage_records (
             record_id TEXT PRIMARY KEY,
@@ -80,9 +80,14 @@ class HuaweiRDSManager:
             dr_ohm REAL,
             model_used TEXT NOT NULL,
             sha256_audit_hash TEXT NOT NULL,
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            clinical_indication TEXT,
+            breast_density TEXT,
+            clock_position TEXT,
+            birads_subcategory TEXT
         );
         """
+        aom_columns = ("clinical_indication", "breast_density", "clock_position", "birads_subcategory")
         if self.is_cloud_pg:
             try:
                 conn = psycopg2.connect(
@@ -95,6 +100,11 @@ class HuaweiRDSManager:
                 )
                 with conn.cursor() as cur:
                     cur.execute(ddl_sqlite)
+                    for col in aom_columns:
+                        try:
+                            cur.execute(f"ALTER TABLE clinical_triage_records ADD COLUMN {col} TEXT")
+                        except Exception:
+                            conn.rollback()
                 conn.commit()
                 conn.close()
                 return
@@ -104,6 +114,11 @@ class HuaweiRDSManager:
         conn = self._get_sqlite_conn()
         with conn:
             conn.execute(ddl_sqlite)
+            for col in aom_columns:
+                try:
+                    conn.execute(f"ALTER TABLE clinical_triage_records ADD COLUMN {col} TEXT")
+                except Exception:
+                    pass
         conn.close()
 
     def insert_triage_record(
@@ -113,7 +128,7 @@ class HuaweiRDSManager:
     ) -> Dict[str, Any]:
         """
         Inserta un expediente de triaje clínico real en la base de datos relacional
-        y calcula su firma criptográfica SHA-256 para auditoría médica.
+        con campos de auditoría ACR BI-RADS® v2025 (AOM) y firma criptográfica SHA-256.
         """
         t0 = time.perf_counter()
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -121,6 +136,19 @@ class HuaweiRDSManager:
         patient_age = int(patient_metadata.get("age", 45))
         laterality = str(patient_metadata.get("laterality", "Mama Derecha"))
         quadrant = str(patient_metadata.get("quadrant", "CSE"))
+        clinical_indication = str(
+            patient_metadata.get(
+                "clinical_indication",
+                inference_result.get("clinical_indication", "Tamizaje Asintomático")
+            )
+        )
+        breast_density = str(
+            patient_metadata.get(
+                "breast_density",
+                inference_result.get("breast_density", "B")
+            )
+        )
+        clock_position = str(patient_metadata.get("clock_position", "No especificada"))
 
         features = inference_result.get("features_used", {})
         uq = inference_result.get("uncertainty", {})
@@ -137,9 +165,13 @@ class HuaweiRDSManager:
         pred_name = str(inference_result.get("prediction_name", "N/A"))
         triage_risk = str(inference_result.get("triage_risk", "N/A"))
         birads = str(inference_result.get("birads_category", "N/A"))
+        birads_sub = str(inference_result.get("birads_subcategory", "N/A"))
 
-        # Generar hash SHA-256 determinístico del registro clínico (integridad KMS/HIPAA)
-        canonical_payload = f"{patient_id}|{now_iso}|{triage_risk}|{birads}|{pred_name}|{i0_val}|{cui_score}"
+        # Generar hash SHA-256 determinístico del registro clínico (integridad KMS/HIPAA + AOM v2025)
+        canonical_payload = (
+            f"{patient_id}|{now_iso}|{triage_risk}|{birads}|{birads_sub}|"
+            f"{clinical_indication}|{breast_density}|{clock_position}|{pred_name}|{i0_val}|{cui_score}"
+        )
         sha256_hash = hashlib.sha256(canonical_payload.encode("utf-8")).hexdigest()
         record_id = f"VITA-RDS-{sha256_hash[:10].upper()}"
 
@@ -161,7 +193,19 @@ class HuaweiRDSManager:
             dr_val,
             model_used,
             sha256_hash,
-            now_iso
+            now_iso,
+            clinical_indication,
+            breast_density,
+            clock_position,
+            birads_sub
+        )
+
+        col_names = (
+            "record_id, patient_id, patient_age, laterality, quadrant, triage_risk, "
+            "birads_category, predicted_tissue, confidence_pct, fused_risk_score, "
+            "cui_uncertainty_score, uncertainty_level, i0_ohm, max_ip_ohm, dr_ohm, "
+            "model_used, sha256_audit_hash, created_at, clinical_indication, "
+            "breast_density, clock_position, birads_subcategory"
         )
 
         if self.is_cloud_pg:
@@ -174,9 +218,9 @@ class HuaweiRDSManager:
             )
             with conn.cursor() as cur:
                 cur.execute(
-                    """
-                    INSERT INTO clinical_triage_records VALUES (
-                        %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+                    f"""
+                    INSERT INTO clinical_triage_records ({col_names}) VALUES (
+                        %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
                     )
                     """,
                     params
@@ -188,15 +232,15 @@ class HuaweiRDSManager:
             conn = self._get_sqlite_conn()
             with conn:
                 conn.execute(
-                    """
-                    INSERT OR REPLACE INTO clinical_triage_records VALUES (
-                        ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+                    f"""
+                    INSERT OR REPLACE INTO clinical_triage_records ({col_names}) VALUES (
+                        ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
                     )
                     """,
                     params
                 )
             conn.close()
-            engine_label = f"SQLite Relacional Local ({self.sqlite_path}) [Huawei RDS Schema Compatible]"
+            engine_label = f"SQLite Relacional Local ({self.sqlite_path}) [Huawei RDS Schema v2025 Compatible]"
 
         commit_latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         total_records = self.get_total_records_count()
@@ -212,10 +256,14 @@ class HuaweiRDSManager:
                 "record_id": record_id,
                 "patient_id": patient_id,
                 "patient_age": patient_age,
+                "clinical_indication": clinical_indication,
+                "breast_density": breast_density,
                 "laterality": laterality,
                 "quadrant": quadrant,
+                "clock_position": clock_position,
                 "triage_risk": triage_risk,
                 "birads_category": birads,
+                "birads_subcategory": birads_sub,
                 "predicted_tissue": pred_name,
                 "confidence_pct": conf_pct,
                 "fused_risk_score": fused_score,

@@ -274,6 +274,13 @@ st.markdown("""
         padding: 18px 20px;
         color: #166534;
     }
+    .triage-card-purple {
+        background-color: #F5F3FF;
+        border: 1.5px solid #7C3AED;
+        border-radius: 8px;
+        padding: 18px 20px;
+        color: #4C1D95;
+    }
 
     /* Métrica estadística médica */
     .stat-box {
@@ -308,15 +315,15 @@ st.markdown("""
 # INICIALIZACIÓN DE MOTOR DE INFERENCIA Y DATASETS
 # ======================================================================================
 @st.cache_resource
-def get_inference_engine(_cache_version: str = "3.2.0"):
+def get_inference_engine(_cache_version: str = "3.3.0"):
     return EISInferenceEngine()
 
 @st.cache_resource
-def get_probe_emulator(_cache_version: str = "3.2.0"):
+def get_probe_emulator(_cache_version: str = "3.3.0"):
     return VITAProbeEmulator()
 
 @st.cache_data
-def get_historical_dataset(_cache_version: str = "3.2.0"):
+def get_historical_dataset(_cache_version: str = "3.3.0"):
     return load_dataset()
 
 @st.cache_data
@@ -347,11 +354,11 @@ def get_wdbc_dataset():
     return None
 
 try:
-    engine = get_inference_engine("3.2.0")
+    engine = get_inference_engine("3.3.0")
     if not hasattr(engine, "iotda_manager") or not hasattr(engine, "compute_local_treeshap"):
         st.cache_resource.clear()
         engine = EISInferenceEngine()
-    dataset = get_historical_dataset("3.2.0")
+    dataset = get_historical_dataset("3.3.0")
     coimbra_df = get_coimbra_dataset()
     wdbc_df = get_wdbc_dataset()
 except Exception as e:
@@ -463,8 +470,16 @@ with main_tab1:
         st.session_state.family_history = False
     if "bmi" not in st.session_state:
         st.session_state.bmi = 24.5
+    if "breast_density" not in st.session_state:
+        st.session_state.breast_density = "B — Densidad fibroglandular dispersa (OR 1.0 — Ref.)"
     if "dense_breast" not in st.session_state:
         st.session_state.dense_breast = False
+    if "clinical_indication" not in st.session_state:
+        st.session_state.clinical_indication = "Tamizaje Asintomático — Riesgo Estándar"
+    if "clock_position" not in st.session_state:
+        st.session_state.clock_position = "Radio 10:00 — Profundidad Media"
+    if "prior_comparison" not in st.session_state:
+        st.session_state.prior_comparison = "Sin estudios previos disponibles (Examen basal)"
 
     # Variables metabólicas Coimbra
     if "glucose" not in st.session_state:
@@ -483,14 +498,19 @@ with main_tab1:
         st.session_state.mcp1 = 350.0
 
     # ----------------------------------------------------------------------------------
-    # PASO 1: REGISTRO DE LA PACIENTE (FUSIÓN MULTIMODAL CLÍNICA)
+    # PASO 1: REGISTRO DE LA PACIENTE (FUSIÓN MULTIMODAL + ACR BI-RADS v2025)
     # ----------------------------------------------------------------------------------
-    with st.expander("PASO 1: Ficha de la Paciente y Anamnesis Multimodal (BCCD / WDBC)", expanded=True):
+    with st.expander("PASO 1: Ficha de la Paciente, Indicación ACR BI-RADS® v2025 y Perfil Multimodal", expanded=True):
         c_p1, c_p2, c_p3 = st.columns(3)
         with c_p1:
             st.session_state.patient_id = st.text_input("Código de Expediente / ID:", value=st.session_state.patient_id)
             st.session_state.patient_age = st.number_input("Edad (años):", min_value=18, max_value=95, value=st.session_state.patient_age)
             st.session_state.bmi = st.number_input("Índice de Masa Corporal - IMC (kg/m²):", min_value=15.0, max_value=55.0, value=float(st.session_state.bmi), step=0.5, help="Biomarcador metabólico (BCCD): IMC > 30 se asocia con inflamación crónica del parénquima.")
+            st.session_state.prior_comparison = st.selectbox("Comparación con Previos (v2025):", [
+                "Sin estudios previos disponibles (Examen basal)",
+                "Con mamografía/ultrasonido previo (> 12 meses)",
+                "Control de seguimiento (Categoría 3 previa)"
+            ], index=0)
         with c_p2:
             st.session_state.laterality = st.selectbox("Mama Evaluada:", ["Mama Derecha", "Mama Izquierda"], index=0 if st.session_state.laterality == "Mama Derecha" else 1)
             st.session_state.quadrant = st.selectbox("Cuadrante Anatómico:", [
@@ -500,8 +520,42 @@ with main_tab1:
                 "Cuadrante Inferior Interno (CII)",
                 "Región Central / Retroareolar"
             ], index=0)
-            st.session_state.dense_breast = st.checkbox("Parénquima mamario denso (Tipo C/D)", value=st.session_state.dense_breast, help="WBCD: La densidad mamaria elevada reduce la sensibilidad mamográfica tradicional.")
+            st.session_state.clock_position = st.selectbox("Localización Horaria y Profundidad (BI-RADS v2025):", [
+                "Radio 10:00 — Profundidad Media",
+                "Radio 10:00 — Profundidad Anterior",
+                "Radio 2:00 — Profundidad Media",
+                "Radio 6:00 — Profundidad Posterior",
+                "Radio 12:00 — Profundidad Anterior",
+                "Retroareolar — Profundidad Anterior"
+            ], index=0, help="Localización estandarizada por reloj horario y profundidad (ACR BI-RADS v2025, p. 147) para correlación con ultrasonido/mamografía.")
+            density_opts = [
+                "A — Casi completamente grasa (OR 0.6)",
+                "B — Densidad fibroglandular dispersa (OR 1.0 — Ref.)",
+                "C — Heterogéneamente densa (OR 1.4 — Enmascaramiento)",
+                "D — Extremadamente densa (OR 1.6 — Reduce sensibilidad mamográfica)"
+            ]
+            st.session_state.breast_density = st.selectbox(
+                "Composición / Densidad Mamaria (ACR v2025):",
+                density_opts,
+                index=density_opts.index(st.session_state.breast_density) if st.session_state.breast_density in density_opts else 1,
+                help="ACR BI-RADS v2025 (Tabla 2 / Ensayo DMIST): La mama densa Tipo C/D reduce sensibilidad mamográfica (55–70%) y prioriza ultrasonido complementario."
+            )
+            density_code = st.session_state.breast_density[:1]
+            st.session_state.dense_breast = (density_code in ("C", "D"))
         with c_p3:
+            indication_opts = [
+                "Tamizaje Asintomático — Riesgo Estándar",
+                "Tamizaje Asintomático — Mama Densa / Riesgo Elevado",
+                "Evaluación Diagnóstica — Hallazgo Clínico Palpable",
+                "Evaluación Diagnóstica — Seguimiento Categoría 3",
+                "Diagnóstico — Cáncer de Mama Actual (Regla v2025: No BI-RADS 3)"
+            ]
+            st.session_state.clinical_indication = st.selectbox(
+                "Indicación Clínica Estructurada (BI-RADS v2025):",
+                indication_opts,
+                index=indication_opts.index(st.session_state.clinical_indication) if st.session_state.clinical_indication in indication_opts else 0,
+                help="Nueva estructura obligatoria de ACR BI-RADS v2025 (pp. xv–xvi). Si hay cáncer actual en curso, prohíbe asignar Categoría 3."
+            )
             st.session_state.palpable = st.selectbox("Hallazgos al Examen Físico:", [
                 "Nódulo o masa palpable localizada",
                 "Asintomática / Sin nódulo evidente (Tamizaje preventivo)",
@@ -509,7 +563,7 @@ with main_tab1:
                 "Secreción hemática o serosa por pezón"
             ])
             st.session_state.family_history = st.checkbox("Antecedente familiar directo (Madre/Hermana con Ca. de mama)", value=st.session_state.family_history)
-            st.caption("Fusión Multimodal: Combina bioimpedancia con factores de riesgo clínico validados.")
+            st.caption("Fusión Multimodal: Bioimpedancia + Biomarcadores + Reglas ACR BI-RADS® v2025.")
 
         # Sub-expander para biomarcadores metabólicos Coimbra y citológicos WDBC
         with st.expander("Biomarcadores Metabólicos (Coimbra BCCD) y Citología FNA (Wisconsin WDBC)", expanded=False):
@@ -609,7 +663,7 @@ with main_tab1:
             )
 
     elif "Medición Simulada en Vivo" in adq_mode:
-        probe_emu = get_probe_emulator("3.1.0")
+        probe_emu = get_probe_emulator("3.3.0")
         if "scan_seed" not in st.session_state:
             st.session_state.scan_seed = 42
 
@@ -712,10 +766,11 @@ with main_tab1:
     if not signal_qc["is_acceptable"]:
         st.markdown(f"""
         <div style='background:#FEF2F2; border:1.5px solid #EF4444; border-radius:8px; padding:18px 22px; color:#991B1B; margin-bottom:20px;'>
-            <div style='font-size:0.85rem; font-weight:700; text-transform:uppercase;'>INTERLOCK DE SEGURIDAD CLÍNICA VITA-ES: ADQUISICIÓN INVALIDADA</div>
+            <div style='font-size:0.85rem; font-weight:700; text-transform:uppercase;'>INTERLOCK DE SEGURIDAD CLÍNICA VITA-ES: BI-RADS 0 (INCOMPLETO / ADQUISICIÓN INVALIDADA)</div>
             <div style='font-size:1.15rem; font-weight:700; margin:6px 0;'>{signal_qc['remediation_message']}</div>
             <hr style='border:0; border-top:1px solid rgba(239,68,68,0.3); margin:10px 0;'>
             <div style='font-size:0.85rem; color:#B91C1C;'>
+                <b>Categoría Equivalente (ACR BI-RADS® v2025):</b> <b>BI-RADS 0 — Incompleto (Repetir adquisición o evaluación adicional)</b><br>
                 <b>Parámetros de Calidad Detectados:</b> Índice SQI: <b>{signal_qc['sqi_score']}%</b> &nbsp;|&nbsp; 
                 SNR Estimada: <b>{signal_qc['snr_db']} dB</b> &nbsp;|&nbsp; 
                 Z' Máxima: <b>{signal_qc['max_z_real']} Ω</b><br>
@@ -778,7 +833,8 @@ with main_tab1:
     }
     is_palpable = ("Nódulo" in st.session_state.palpable)
 
-    # Inferencia del motor VITA-ES (Multimodal Bayesiana Adaptativa + TreeSHAP + Grafo Normativo)
+    # Inferencia del motor VITA-ES (Multimodal Bayesiana Adaptativa + TreeSHAP + Grafo Normativo BI-RADS v2025)
+    density_letter = str(st.session_state.breast_density).strip()[:1].upper()
     try:
         inference_res = engine.predict(
             features=current_features,
@@ -788,7 +844,9 @@ with main_tab1:
             wdbc_features=selected_wdbc_vec,
             patient_age=int(st.session_state.patient_age),
             dense_breast=bool(st.session_state.dense_breast),
-            snr_db=float(signal_qc.get("snr_db", 45.0))
+            snr_db=float(signal_qc.get("snr_db", 45.0)),
+            clinical_indication=str(st.session_state.clinical_indication),
+            breast_density=density_letter
         )
     except TypeError:
         inference_res = engine.predict(
@@ -816,10 +874,13 @@ with main_tab1:
         inference_result=inference_res
     )
 
-    # Estilos del cuadro de dictamen
+    # Estilos del cuadro de dictamen (incluyendo BI-RADS 0 ante incertidumbre crítica)
     if triage_code == 2:
         box_style = "triage-card-red"
         status_title = "ALTO RIESGO ONCOLÓGICO — SOSPECHA DE CARCINOMA"
+    elif triage_code == -1:
+        box_style = "triage-card-purple"
+        status_title = "NO CONCLUYENTE — BI-RADS 0 (EVALUACIÓN ADICIONAL)"
     elif triage_code == 1:
         box_style = "triage-card-amber"
         status_title = "RIESGO MODERADO — LESIÓN BENIGNA / VIGILANCIA ACTIVA"
@@ -1114,16 +1175,17 @@ with main_tab1:
             st.plotly_chart(fig_shap, use_container_width=True)
 
     with col_kg:
-        st.markdown("##### Grafo de Conocimiento Clínico y Normativo (SRS / MINSAL / BI-RADS)")
+        st.markdown("##### Grafo Normativo Clínico (SRS / MINSAL / ACR BI-RADS® v2025)")
         st.caption("Vinculación determinista entre el hallazgo bioeléctrico/multimodal y las guías sanitarias vigentes (0% alucinaciones):")
         st.markdown(f"""
-        <div class='clinical-card' style='font-size:0.84rem; line-height:1.65;'>
+        <div class='clinical-card' style='font-size:0.84rem; line-height:1.62;'>
             <div><b>🏛️ Clasificación Regulatoria (SRS El Salvador):</b><br>
             <span style='color:#1E40AF; font-weight:600;'>{reg_kg.get('srs_classification', 'N/A')}</span></div>
-            <div style='margin-top:6px;'><b>⚡ Seguridad Bioeléctrica:</b> {reg_kg.get('electrical_safety_standard', 'N/A')}</div>
+            <div style='margin-top:6px;'><b>📘 Estándar Oncológico:</b> {reg_kg.get('acr_birads_concordance', 'ACR BI-RADS® v2025')}</div>
+            <div style='margin-top:6px;'><b>🩺 Indicación & Densidad Mamaria:</b> {reg_kg.get('structured_indication', st.session_state.clinical_indication)} | <b>{reg_kg.get('breast_density_category', 'Categoría B')}</b></div>
             <div style='margin-top:6px;'><b>📋 Protocolo MINSAL Aplicado:</b><br>
             <span style='color:#0F172A;'>{reg_kg.get('minsal_protocol', 'N/A')}</span></div>
-            <div style='margin-top:6px;'><b>🔬 Estudio de Imagen de 1ª Línea Indicado (Edad {st.session_state.patient_age}a / Densidad):</b><br>
+            <div style='margin-top:6px;'><b>🔬 Estudio de Imagen de 1ª Línea Indicado (Edad {st.session_state.patient_age}a / Densidad {density_letter}):</b><br>
             <span style='color:#047857; font-weight:600;'>{reg_kg.get('recommended_imaging', 'N/A')}</span></div>
             <div style='margin-top:6px;'><b>🏥 Nivel de Referencia y Ventana SLA:</b><br>
             <b>Destino:</b> {reg_kg.get('target_healthcare_facility', 'N/A')} &nbsp;|&nbsp; <b>Plazo:</b> <span style='color:#B91C1C; font-weight:700;'>{reg_kg.get('sla_response_time', 'N/A')}</span></div>
@@ -1151,7 +1213,10 @@ with main_tab1:
                         "id": st.session_state.patient_id,
                         "age": st.session_state.patient_age,
                         "laterality": st.session_state.laterality,
-                        "quadrant": st.session_state.quadrant
+                        "quadrant": st.session_state.quadrant,
+                        "clinical_indication": st.session_state.clinical_indication,
+                        "breast_density": st.session_state.breast_density,
+                        "clock_position": st.session_state.clock_position
                     })
                     engine.iotda_manager.append_lts_event(
                         service="Huawei Cloud RDS (PostgreSQL)",
@@ -1159,7 +1224,7 @@ with main_tab1:
                         patient_id=st.session_state.patient_id,
                         latency_ms=rec_rds["commit_latency_ms"],
                         status="COMMITTED",
-                        summary=f"Record={rec_rds['record_id']} | TotalDB={rec_rds['total_records_in_db']}"
+                        summary=f"Record={rec_rds['record_id']} | BI-RADS={inference_res.get('birads_subcategory', 'N/A')} | TotalDB={rec_rds['total_records_in_db']}"
                     )
                     st.success(f"Expediente `{rec_rds['record_id']}` persistido ({rec_rds['commit_latency_ms']} ms).")
             with c_sync2:
@@ -1176,62 +1241,78 @@ with main_tab1:
                     st.success(f"Caché `{rec_dcs['cache_key']}` actualizada ({rec_dcs['measured_latency_ms']} ms).")
 
     # ----------------------------------------------------------------------------------
-    # GENERADOR DE INFORME MÉDICO OFICIAL
+    # GENERADOR DE INFORME MÉDICO OFICIAL (ESTRUCTURA DE 7 SECCIONES ACR BI-RADS v2025)
     # ----------------------------------------------------------------------------------
     st.markdown("---")
-    st.markdown("#### Informe Médico Oficial de Tamizaje")
+    st.markdown("#### Informe Médico Oficial de Tamizaje (Estructura ACR BI-RADS® v2025 — 7 Secciones)")
     
+    top_shap_str = ", ".join(local_shap.get("top_risk_drivers", [])[:3]) or "N/A"
     informe_texto = f"""========================================================================================
 CENTRO MÉDICO / BRIGADA DE TAMIZAJE MAMARIO VITA-ES
-INFORME CLÍNICO DE ESPECTROSCOPÍA DE BIOIMPEDANCIA ELÉCTRICA (EIS)
+INFORME CLÍNICO DE BIOIMPEDANCIA ELÉCTRICA (EIS) — FORMATO ACR BI-RADS® v2025 (PRE-IMAGEN)
 ========================================================================================
 Fecha y Hora de Emisión : {datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M:%S UTC')}
 Código de Expediente     : {st.session_state.patient_id}
-Edad                     : {st.session_state.patient_age} años
-Región Evaluada          : {st.session_state.laterality} - {st.session_state.quadrant}
-Hallazgos Palpatorios    : {st.session_state.palpable}
-Dispositivo Utilizado    : Sonda VITA-PRB-0428 (MindSpore Lite Edge Ingestion)
-Infraestructura Cloud    : Huawei Cloud ModelArts (Ascend 910 Pro) & RDS PostgreSQL
+Edad                     : {st.session_state.patient_age} años | IMC: {st.session_state.bmi:.1f} kg/m²
+Infraestructura Cloud    : Huawei Cloud ModelArts, IoTDA, DCS & RDS PostgreSQL (SHA-256)
 
 ----------------------------------------------------------------------------------------
-1. DICTAMEN DE TRIAJE Y EVALUACIÓN DE RIESGO
+1. INDICACIÓN DEL EXAMEN (ESTRUCTURADA ACR BI-RADS® v2025)
 ----------------------------------------------------------------------------------------
-Nivel de Riesgo Clínico  : {inference_res['triage_risk']}
-Clasificación Estimada   : {inference_res['birads_category']}
-Diagnóstico Tisular      : {inference_res['prediction_name']} (Confianza: {inference_res['confidence']*100:.1f}%)
-Algoritmo de Inferencia  : {inference_res['model_used']}
-Índice de Incertidumbre  : {uncertainty['cui_score']}% ({uncertainty['level']})
-Entropía Shannon Norm.   : {uncertainty['entropy_normalized']}
-Margen de Confianza ΔP   : {uncertainty['margin_delta_p']}%
-Score de Riesgo Fused    : {mm_breakdown['fused_risk_score']*100:.1f} / 100
+• Indicación Principal   : {st.session_state.clinical_indication}
+• Hallazgos Clínicos     : {st.session_state.palpable}
+• Antecedente Familiar   : {'Sí (Familiar directo)' if st.session_state.family_history else 'No referido'}
 
 ----------------------------------------------------------------------------------------
-2. DESGLOSE MULTIMODAL (BAYESIAN FUSION)
+2. COMPARACIÓN CON ESTUDIOS PREVIOS
 ----------------------------------------------------------------------------------------
-• Riesgo Primario EIS (70% ponderación) : {mm_breakdown['eis_carcinoma_prob']*100:.1f}%
-• Riesgo Metabólico Coimbra (15% pond.) : {mm_breakdown['metabolic_coimbra_prob']*100:.1f}%
-• Riesgo Morfológico WDBC (15% pond.)   : {mm_breakdown['morphological_wdbc_prob']*100:.1f}%
+• Estado Comparativo     : {st.session_state.prior_comparison}
 
 ----------------------------------------------------------------------------------------
-3. PARÁMETROS BIOFÍSICOS DE BIOIMPEDANCIA (EIS)
+3. TÉCNICA DE ADQUISICIÓN Y CONTROL DE CALIDAD (SQI)
 ----------------------------------------------------------------------------------------
-• Impedividad Frecuencia Cero (I0) : {current_features['I0']:.2f} Ω
-• Pico Reactivo Máximo (Max IP)    : {current_features['Max IP']:.2f} Ω
-• Ángulo de Fase a 500 kHz (PA500) : {current_features['PA500']:.4f} rad
-• Distancia Espectral (DA)         : {current_features['DA']:.2f} Ω
-• Longitud de Curva Compleja (P)   : {current_features['P']:.2f} Ω
+• Modalidad              : Espectroscopía de Bioimpedancia Eléctrica Multifrecuencia (15.625 kHz - 1.0 MHz)
+• Plataforma / Seguridad : VITA-ES SaMD Clase IIa (IEC 60601-1 Parte BF <100 µA AC, 0% radiación)
+• Calidad de Señal (SQI) : {signal_qc['sqi_score']}% (Señal Válida) | SNR Estimada: {signal_qc['snr_db']} dB
 
 ----------------------------------------------------------------------------------------
-4. CONDUCTA ASISTENCIAL RECOMENDADA
+4. COMPOSICIÓN / DENSIDAD MAMARIA (ACR BI-RADS® v2025)
 ----------------------------------------------------------------------------------------
-{inference_res['clinical_action']}
+• Categoría Reportada    : {st.session_state.breast_density}
+• Nota Técnica (DMIST)   : En mamas densas (Tipo C/D) se prioriza correlación ecográfica complementaria.
 
+----------------------------------------------------------------------------------------
+5. DESCRIPCIÓN DE HALLAZGOS RELEVANTES (LOCALIZACIÓN, BIOFÍSICA & FUSIÓN MULTIMODAL)
+----------------------------------------------------------------------------------------
+• Localización Anatómica : {st.session_state.laterality} | {st.session_state.quadrant}
+• Reloj Horario / Prof.  : {st.session_state.clock_position}
+• Parámetros Cole-Cole   : I0 = {current_features['I0']:.2f} Ω | Max IP = {current_features['Max IP']:.2f} Ω | PA500 = {current_features['PA500']:.4f} rad | DR = {current_features['DR']:.2f} Ω | DA = {current_features['DA']:.2f} Ω
+• Variables Clave TreeSHAP: {top_shap_str}
+• Fusión Bayesiana (N=791): EIS Prior Ca. = {mm_breakdown['eis_carcinoma_prob']*100:.1f}% -> Posterior = {mm_breakdown.get('posterior_carcinoma_prob', mm_breakdown['eis_carcinoma_prob'])*100:.1f}%
+  (Coimbra Metabólico: {mm_breakdown['metabolic_coimbra_prob']*100:.1f}% | WDBC Morfología: {mm_breakdown['morphological_wdbc_prob']*100:.1f}%)
+
+----------------------------------------------------------------------------------------
+6. EVALUACIÓN / CATEGORÍA EQUIVALENTE PRE-IMAGEN (ACR BI-RADS® v2025)
+----------------------------------------------------------------------------------------
+• Categoría Equivalente  : {inference_res['birads_category']}
+• Nivel de Riesgo VITA-ES: {inference_res['triage_risk']} (Score Fused: {mm_breakdown['fused_risk_score']*100:.1f} / 100)
+• Diagnóstico Tisular    : {inference_res['prediction_name']} ({inference_res['confidence']*100:.1f}% | Modelo: {inference_res['model_used']})
+• Incertidumbre (CUI)    : {uncertainty['cui_score']}% ({uncertainty['level']} | Entropía Norm.: {uncertainty['entropy_normalized']} | Margen ΔP: {uncertainty['margin_delta_p']}%)
+
+----------------------------------------------------------------------------------------
+7. CONDUCTA CLÍNICA Y REFERENCIA RECOMENDADA (MINSAL / SRS EL SALVADOR)
+----------------------------------------------------------------------------------------
+• Acción Inmediata       : {inference_res['clinical_action']}
+• Imagen 1ª Línea Indic. : {reg_kg.get('recommended_imaging', 'Evaluación por imagen según criterio médico')}
+• Destino & Plazo SLA    : {reg_kg.get('target_healthcare_facility', 'Unidad de Referencia')} ({reg_kg.get('sla_response_time', 'N/A')})
+
+NOTA REGULATORIA: Este dictamen corresponde a un equivalente de triaje pre-imagen por bioimpedancia
+eléctrica (SaMD Clase IIa) y NO sustituye el informe radiológico ni el diagnóstico histopatológico.
 ----------------------------------------------------------------------------------------
 MÉDICO / ESPECIALISTA EVALUADOR:
 Nombre: _________________________________________   Cédula: ____________________________
 Firma: __________________________________________   Fecha: _____________________________
-========================================================================================
-"""
+========================================================================================"""
     c_inf1, c_inf2 = st.columns([8, 4])
     with c_inf1:
         with st.expander("Vista Previa del Informe Clínico Estructurado", expanded=False):
@@ -1386,6 +1467,38 @@ with main_tab2:
             )
             fig_imp.update_layout(template="plotly_white", paper_bgcolor="#FFFFFF", plot_bgcolor="#F8FAFC", height=300, margin=dict(l=20, r=20, t=40, b=20))
             st.plotly_chart(fig_imp, use_container_width=True)
+
+        st.markdown("---")
+        st.markdown("#### Referencia de Auditoría Clínica: VITA-ES vs. Benchmarks Oficiales ACR BI-RADS® v2025 (AOM)")
+        xgb_ref = models_dict.get("XGBoost", {})
+        aom_rows = [
+            {
+                "Modalidad / Referencia": "VITA-ES EIS (XGBoost — 5-Fold CV Retrospectivo, N=106)",
+                "Sensibilidad": f"{xgb_ref.get('carcinoma_sensitivity', 90.48):.2f}%",
+                "Especificidad": f"{xgb_ref.get('carcinoma_specificity', 96.47):.2f}%",
+                "Contexto y Alcance Metodológico": "Tamizaje bioeléctrico pre-imagen retrospectivo (cohorte Jossinet)"
+            },
+            {
+                "Modalidad / Referencia": "Mamografía Digital 2D — BCSC (ACR BI-RADS v2025, Tabla 4)",
+                "Sensibilidad": "87.6% (Aceptable NMD ≥ 75%)",
+                "Especificidad": "90.2% (Aceptable NMD 88–95%)",
+                "Contexto y Alcance Metodológico": "Auditoría poblacional prospectiva de tamizaje (2011–2018)"
+            },
+            {
+                "Modalidad / Referencia": "Tomosíntesis Digital DBT — BCSC (ACR BI-RADS v2025, Tabla 4)",
+                "Sensibilidad": "87.4%",
+                "Especificidad": "92.2%",
+                "Contexto y Alcance Metodológico": "Auditoría poblacional prospectiva de tamizaje (2011–2018)"
+            },
+            {
+                "Modalidad / Referencia": "Ultrasonido Manual en Mama Densa — ACRIN 6666 (Tabla 5)",
+                "Sensibilidad": "66.7% (Prevalente) / 45.3% (Incidente)",
+                "Especificidad": "79.8% – 89.9%",
+                "Contexto y Alcance Metodológico": "Estudio prospectivo multicéntrico (n=2,662, mamas densas C/D)"
+            }
+        ]
+        st.dataframe(pd.DataFrame(aom_rows), use_container_width=True)
+        st.caption("⚠️ **Transparencia metodológica:** Los umbrales BCSC/NMD y ACRIN 6666 de *ACR BI-RADS® v2025 (Auditing and Outcomes Monitoring)* corresponden a registros prospectivos poblacionales de imagen; se muestran únicamente como marco clínico objetivo para nuestra futura validación multicéntrica, sin equipararlos directamente con la cohorte retrospectiva EIS ($N=106$).")
 
         st.markdown("---")
         st.markdown("#### Análisis de Arquitectura para el Huawei ICT Competition")
@@ -1590,7 +1703,10 @@ with main_tab4:
             "id": st.session_state.patient_id,
             "age": st.session_state.patient_age,
             "laterality": st.session_state.laterality,
-            "quadrant": st.session_state.quadrant
+            "quadrant": st.session_state.quadrant,
+            "clinical_indication": st.session_state.clinical_indication,
+            "breast_density": st.session_state.breast_density,
+            "clock_position": st.session_state.clock_position
         }
         rds_rec = engine.persist_to_rds(inference_res, p_info)
         st.markdown(f"""

@@ -135,19 +135,22 @@ VITA-ES-DEMO/
 
 ---
 
-## 🚦 Semáforo de Riesgo y Triaje Clínico
+## 🚦 Semáforo de Riesgo y Triaje Clínico (Mapeo Pre-Imagen ACR BI-RADS® v2025)
 
-La plataforma traduce las probabilidades matemáticas a un protocolo asistencial homologado con la escala **BI-RADS (Breast Imaging Reporting and Data System)**:
+La plataforma traduce las probabilidades bioeléctricas y multimodales a un equivalente de triaje pre-imagen homologado con el estándar **ACR BI-RADS® v2025 Manual** (incluyendo indicación clínica estructurada, composición/densidad mamaria **A–D**, localización horaria y campos auditables AOM en **Huawei Cloud RDS**):
 
-* 🔴 **ALTO RIESGO (Carcinoma - Neoplasia Maligna):**
-  * *Categoría:* **BI-RADS 4/5 (Sospechoso de Malignidad)**
-  * *Acción:* Derivación prioritaria a **Biopsia con Aguja Gruesa (BAG)** guiada por ultrasonido y mamografía diagnóstica urgente (plazo máximo: 7 días hábiles).
+* 🔴 **ALTO RIESGO (Carcinoma / Regla Oncológica v2025):**
+  * *Categoría Equivalente:* **BI-RADS 4A / 4B / 4C / 5** (sub-estratificación por severidad de probabilidad posterior; prohíbe asignar Categoría 3 si la indicación es cáncer de mama actual).
+  * *Acción:* Derivación prioritaria a **Biopsia con Aguja Gruesa (BAG)** guiada por imagen y mamografía/ultrasonido diagnóstico urgente (plazo máximo: 7 días hábiles).
+* 🟣 **NO CONCLUYENTE / RECALL (`CUI > 55%` o fallo `SQI`):**
+  * *Categoría Equivalente:* **BI-RADS 0 (Incompleto — Evaluación Adicional)**
+  * *Acción:* Bloquea el alta automática ante señal ruidosa o zona fronteriza y exige ultrasonido/mamografía confirmatoria.
 * 🟡 **RIESGO MODERADO (Fibroadenoma / Mastopatía - Lesión Benigna Proliferativa):**
-  * *Categoría:* **BI-RADS 3 (Probablemente Benigno)**
-  * *Acción:* Evaluación complementaria por ecografía mamaria y seguimiento clínico a corto plazo (3 a 6 meses).
+  * *Categoría Equivalente:* **BI-RADS 3 (Probablemente Benigno, >0%–≤2%)**
+  * *Acción:* Evaluación complementaria por ecografía mamaria y vigilancia clínica a corto plazo (0 a 6 meses).
 * 🟢 **BAJO RIESGO (Tejido Mamario Sano - Glandular / Conectivo / Adiposo):**
-  * *Categoría:* **BI-RADS 1/2 (Normal / Fisiológico)**
-  * *Acción:* Continuar con el esquema regular de autoexamen mensual y control preventivo anual.
+  * *Categoría Equivalente:* **BI-RADS 1/2 (Negativo / Hallazgo Benigno)**
+  * *Acción:* Continuar con esquema regular de tamizaje preventivo anual y generación de informe clínico oficial de **7 secciones ACR BI-RADS® v2025**.
 
 ---
 
