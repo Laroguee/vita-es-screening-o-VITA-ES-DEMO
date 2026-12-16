@@ -48,7 +48,7 @@ except Exception:
 
 # Imports del proyecto
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
-from data_loader import CLASS_MAPPING, FEATURE_DESCRIPTIONS, FEATURE_NAMES
+from data_loader import CLASS_MAPPING, FEATURE_DESCRIPTIONS, FEATURE_NAMES, load_dataset
 from feature_extraction import extract_features_from_sweep, fit_cole_circle, validate_features
 from uncertainty import compute_uncertainty_metrics
 from cloud_services import (
@@ -108,27 +108,144 @@ class EISInferenceEngine:
             return alt
         return None
 
+    def _safe_joblib_load(self, path: Optional[str]) -> Any:
+        """Carga un artefacto .pkl tolerando incompatibilidades binarias entre versiones de scikit-learn."""
+        if not path:
+            return None
+        try:
+            return joblib.load(path)
+        except Exception as e:
+            print(f"[!] Aviso al deserializar '{path}': {e}. Se activará reconstrucción determinista en vivo.")
+            return None
+
+    def _resolve_data_file(self, filename: str) -> Optional[str]:
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        for candidate in [
+            os.path.join("Data", filename),
+            os.path.join("data", filename),
+            os.path.join(base_dir, "..", "Data", filename),
+            os.path.join(base_dir, "..", "data", filename),
+        ]:
+            if os.path.exists(candidate):
+                return candidate
+        return None
+
+    def _fit_fallback_models(self, rebuild_keys: set):
+        """
+        Reconstrucción determinista (random_state=42) sobre los datasets reales en Data/
+        cuando un .pkl fue serializado con una versión distinta de scikit-learn (ej. Tree.__cinit__).
+        """
+        from sklearn.ensemble import RandomForestClassifier
+        from sklearn.linear_model import LogisticRegression
+        from sklearn.preprocessing import LabelEncoder, StandardScaler
+        from sklearn.svm import SVC
+
+        need_eis = any(k in rebuild_keys for k in ("scaler", "Random Forest", "SVM (RBF)", "XGBoost"))
+        if need_eis:
+            eis_path = self._resolve_data_file("breast_tissue.csv") or self._resolve_data_file("BreastTissue.xls")
+            df = load_dataset(eis_path)
+            X = df[FEATURE_NAMES].values
+            le = LabelEncoder()
+            y_enc = le.fit_transform(df["Class"].values)
+            scaler = StandardScaler()
+            X_scaled = scaler.fit_transform(X)
+
+            if "scaler" in rebuild_keys:
+                self.scaler = scaler
+            if "Random Forest" in rebuild_keys:
+                rf = RandomForestClassifier(
+                    n_estimators=150,
+                    max_depth=8,
+                    min_samples_split=3,
+                    class_weight="balanced_subsample",
+                    random_state=42,
+                    n_jobs=1
+                )
+                rf.fit(X_scaled, y_enc)
+                self.models["Random Forest"] = rf
+            if "SVM (RBF)" in rebuild_keys:
+                svm = SVC(
+                    kernel="rbf",
+                    C=2.5,
+                    gamma="scale",
+                    probability=True,
+                    class_weight="balanced",
+                    random_state=42
+                )
+                svm.fit(X_scaled, y_enc)
+                self.models["SVM (RBF)"] = svm
+            if "XGBoost" in rebuild_keys and HAS_XGB:
+                xgb_clf = xgb.XGBClassifier(
+                    n_estimators=100,
+                    max_depth=3,
+                    learning_rate=0.08,
+                    subsample=0.85,
+                    colsample_bytree=0.85,
+                    eval_metric="mlogloss",
+                    random_state=42,
+                    n_jobs=1
+                )
+                xgb_clf.fit(X_scaled, y_enc)
+                self.models["XGBoost"] = xgb_clf
+
+        if "coimbra" in rebuild_keys:
+            coimbra_p = self._resolve_data_file("dataR2.csv")
+            if coimbra_p:
+                df_c = pd.read_csv(coimbra_p)
+                cols_c = [c for c in df_c.columns if c != "Classification"]
+                X_c = df_c[cols_c].values
+                y_c = (df_c["Classification"].values == 2).astype(int)
+                sc_c = StandardScaler()
+                X_c_scaled = sc_c.fit_transform(X_c)
+                clf_c = RandomForestClassifier(
+                    n_estimators=100, max_depth=4, class_weight="balanced", random_state=42, n_jobs=1
+                )
+                clf_c.fit(X_c_scaled, y_c)
+                self.scaler_coimbra = sc_c
+                self.model_coimbra = clf_c
+
+        if "wdbc" in rebuild_keys:
+            wdbc_p = self._resolve_data_file("wdbc.data")
+            if wdbc_p:
+                df_w = pd.read_csv(wdbc_p, header=None)
+                y_w = (df_w[1].values == "M").astype(int)
+                X_w = df_w.iloc[:, 2:32].values
+                sc_w = StandardScaler()
+                X_w_scaled = sc_w.fit_transform(X_w)
+                clf_w = LogisticRegression(max_iter=1000, random_state=42)
+                clf_w.fit(X_w_scaled, y_w)
+                self.scaler_wdbc = sc_w
+                self.model_wdbc = clf_w
+
     def _load_artifacts(self):
-        """Carga los modelos entrenados, sesiones ONNX, escaladores y metadatos."""
+        """Carga los modelos entrenados, sesiones ONNX, escaladores y metadatos con fallback determinista."""
+        rebuild_keys = set()
+
         scaler_p = self._resolve_path("scaler.pkl")
-        if not scaler_p:
-            raise FileNotFoundError(
-                f"No se encontró 'scaler.pkl' en '{self.models_dir}/'. "
-                "Ejecute primero 'python src/models_zoo.py'."
-            )
-        self.scaler = joblib.load(scaler_p)
+        self.scaler = self._safe_joblib_load(scaler_p)
+        if self.scaler is None:
+            rebuild_keys.add("scaler")
 
         rf_p = self._resolve_path("model_rf.pkl") or self._resolve_path("model.pkl")
-        if rf_p:
-            self.models["Random Forest"] = joblib.load(rf_p)
+        rf_obj = self._safe_joblib_load(rf_p)
+        if rf_obj is not None:
+            self.models["Random Forest"] = rf_obj
+        else:
+            rebuild_keys.add("Random Forest")
 
         svm_p = self._resolve_path("model_svm.pkl")
-        if svm_p:
-            self.models["SVM (RBF)"] = joblib.load(svm_p)
+        svm_obj = self._safe_joblib_load(svm_p)
+        if svm_obj is not None:
+            self.models["SVM (RBF)"] = svm_obj
+        else:
+            rebuild_keys.add("SVM (RBF)")
 
         xgb_p = self._resolve_path("model_xgb.pkl")
-        if xgb_p:
-            self.models["XGBoost"] = joblib.load(xgb_p)
+        xgb_obj = self._safe_joblib_load(xgb_p)
+        if xgb_obj is not None:
+            self.models["XGBoost"] = xgb_obj
+        else:
+            rebuild_keys.add("XGBoost")
 
         cnn_p = self._resolve_path("model_cnn1d.keras")
         if cnn_p and HAS_KERAS:
@@ -151,14 +268,21 @@ class EISInferenceEngine:
         coimbra_p = self._resolve_path("model_coimbra.pkl")
         scaler_coimbra_p = self._resolve_path("scaler_coimbra.pkl")
         if coimbra_p and scaler_coimbra_p:
-            self.model_coimbra = joblib.load(coimbra_p)
-            self.scaler_coimbra = joblib.load(scaler_coimbra_p)
+            self.model_coimbra = self._safe_joblib_load(coimbra_p)
+            self.scaler_coimbra = self._safe_joblib_load(scaler_coimbra_p)
+        if self.model_coimbra is None or self.scaler_coimbra is None:
+            rebuild_keys.add("coimbra")
 
         wdbc_p = self._resolve_path("model_wdbc.pkl")
         scaler_wdbc_p = self._resolve_path("scaler_wdbc.pkl")
         if wdbc_p and scaler_wdbc_p:
-            self.model_wdbc = joblib.load(wdbc_p)
-            self.scaler_wdbc = joblib.load(scaler_wdbc_p)
+            self.model_wdbc = self._safe_joblib_load(wdbc_p)
+            self.scaler_wdbc = self._safe_joblib_load(scaler_wdbc_p)
+        if self.model_wdbc is None or self.scaler_wdbc is None:
+            rebuild_keys.add("wdbc")
+
+        if rebuild_keys:
+            self._fit_fallback_models(rebuild_keys)
 
         comp_p = self._resolve_path("models_comparison.json")
         if comp_p:

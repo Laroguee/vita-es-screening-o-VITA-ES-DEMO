@@ -315,15 +315,15 @@ st.markdown("""
 # INICIALIZACIÓN DE MOTOR DE INFERENCIA Y DATASETS
 # ======================================================================================
 @st.cache_resource
-def get_inference_engine(_cache_version: str = "3.3.0"):
+def get_inference_engine(_cache_version: str = "3.3.1"):
     return EISInferenceEngine()
 
 @st.cache_resource
-def get_probe_emulator(_cache_version: str = "3.3.0"):
+def get_probe_emulator(_cache_version: str = "3.3.1"):
     return VITAProbeEmulator()
 
 @st.cache_data
-def get_historical_dataset(_cache_version: str = "3.3.0"):
+def get_historical_dataset(_cache_version: str = "3.3.1"):
     return load_dataset()
 
 @st.cache_data
@@ -354,11 +354,11 @@ def get_wdbc_dataset():
     return None
 
 try:
-    engine = get_inference_engine("3.3.0")
+    engine = get_inference_engine("3.3.1")
     if not hasattr(engine, "iotda_manager") or not hasattr(engine, "compute_local_treeshap"):
         st.cache_resource.clear()
         engine = EISInferenceEngine()
-    dataset = get_historical_dataset("3.3.0")
+    dataset = get_historical_dataset("3.3.1")
     coimbra_df = get_coimbra_dataset()
     wdbc_df = get_wdbc_dataset()
 except Exception as e:
@@ -663,7 +663,7 @@ with main_tab1:
             )
 
     elif "Medición Simulada en Vivo" in adq_mode:
-        probe_emu = get_probe_emulator("3.3.0")
+        probe_emu = get_probe_emulator("3.3.1")
         if "scan_seed" not in st.session_state:
             st.session_state.scan_seed = 42
 
